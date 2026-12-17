@@ -7,7 +7,7 @@ name = "clair_obscur"
 version = "0.1.0"
 description = "Async lifecycle manager for a local ComfyUI or AUTOMATIC1111 image server that shares the GPU with LLMs."
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-PolyForm-Strict-1.0.0"
 authors = [{ name = "Sakir Cimen" }]
 keywords = ["comfyui", "automatic1111", "stable-diffusion", "gpu", "process-manager", "local-ai", "kutai"]
 classifiers = [

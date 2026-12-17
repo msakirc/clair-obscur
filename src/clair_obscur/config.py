@@ -3,9 +3,10 @@
 Loaded from env so absent backend → clair_obscur.available() returns False
 and hoca's image_select filters the local entry out (no crash).
 
-The checkpoint/model knob is NOT here: paintress's local_server provider
-reads ``CLAIR_OBSCUR_MODEL`` directly into the ComfyUI workflow's
-``ckpt_name`` when it submits a job. clair_obscur only manages the server
+The checkpoint/model knob is NOT here: the checkpoint and its sampling
+profile live on fatih_hoca's image catalog entry, and paintress's
+local_server provider writes them into the ComfyUI workflow
+(``CLAIR_OBSCUR_MODEL`` overrides the checkpoint filename only). clair_obscur only manages the server
 PROCESS lifecycle — it never picks the model — so it carries no model/weights
 field (those were dead config nobody read)."""
 from __future__ import annotations

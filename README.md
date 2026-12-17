@@ -17,7 +17,8 @@ releases the GPU after an idle window when General Beckman switches lanes back t
 text work.
 
 **It does NOT** generate images (`paintress` does), pick a model or checkpoint (the
-checkpoint name is read by `paintress` from `CLAIR_OBSCUR_MODEL`), or touch
+checkpoint and its sampling profile come from the picked model; `paintress` applies
+them), or touch
 `llama-server` — orphan reconciliation only ever matches its own backend process.
 
 ## Install
@@ -86,7 +87,7 @@ Fatih Hoca drops the local image model when `available()` is false; [paintress](
 
 ## License
 
-MIT. See [LICENSE](https://github.com/msakirc/kutai/blob/main/LICENSE).
+[PolyForm Strict License 1.0.0](https://github.com/msakirc/kutai/blob/main/LICENSE). Individuals may use it for personal, noncommercial purposes, and so may charities, schools, public research bodies and government institutions. **Companies need written permission**, and nobody may change or redistribute it. For a license, [contact me on GitHub](https://github.com/msakirc).
 
 ---
 <a id="türkçe"></a>
@@ -148,4 +149,4 @@ python -m pytest packages/clair_obscur/tests
 
 ### Lisans
 
-MIT. [LICENSE](https://github.com/msakirc/kutai/blob/main/LICENSE) dosyasına bakın.
+[PolyForm Strict License 1.0.0](https://github.com/msakirc/kutai/blob/main/LICENSE). Kişiler bu paketi kişisel ve ticari olmayan amaçlarla kullanabilir. Hayır kurumları, okullar, kamu araştırma kurumları ve devlet kurumları da kullanabilir. **Şirketlerin yazılı izin alması gerekir.** Kimse kodu değiştiremez ya da başkasına dağıtamaz. İzin için [GitHub üzerinden bana ulaşın](https://github.com/msakirc).

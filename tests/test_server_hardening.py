@@ -238,3 +238,43 @@ def test_load_config_working_dir_defaults_empty(monkeypatch):
     from clair_obscur.config import load_config
     cfg = load_config()
     assert cfg.working_dir == ""
+
+
+@pytest.mark.asyncio
+async def test_idle_backstop_stop_actually_kills_and_releases(monkeypatch, tmp_path):
+    """Live 2026-12-11: the backstop logged "Stopping comfyui backend" but the
+    process kept running (holding ~5GB VRAM) and the lock stayed behind.
+    _stop_locked cancelled the CURRENT task (the watcher calling stop()), so
+    the next await — the off-thread kill — raised CancelledError: kill and
+    lock release were skipped while state already read "stopped"."""
+    s = ImageServer(_cfg(tmp_path, idle=0.05))
+    s._resident = True
+    s._pid = 555
+    calls = []
+    monkeypatch.setattr(s, "_kill_own_pid", lambda pid: calls.append(("kill", pid)))
+    monkeypatch.setattr(s, "_notify_nerd_herd_resident",
+                        lambda vram_mb=0: calls.append(("notify", vram_mb)))
+    monkeypatch.setattr(s, "_release_lock", lambda: calls.append(("release",)))
+
+    s._arm_idle_backstop()
+    s.record_release_hint()
+    await asyncio.sleep(0.3)
+    assert ("kill", 555) in calls, "backstop stop() must kill the backend"
+    assert ("release",) in calls, "backstop stop() must release the lock"
+    assert ("notify", 0) in calls, "nerd_herd must hear the server is gone"
+
+
+@pytest.mark.asyncio
+async def test_external_stop_still_cancels_a_running_watcher(monkeypatch, tmp_path):
+    """A forced stop() from OUTSIDE the watcher must still cancel it."""
+    s = ImageServer(_cfg(tmp_path, idle=60))
+    s._resident = True
+    s._pid = 555
+    monkeypatch.setattr(s, "_kill_own_pid", lambda pid: None)
+    monkeypatch.setattr(s, "_notify_nerd_herd_resident", lambda vram_mb=0: None)
+    monkeypatch.setattr(s, "_release_lock", lambda: None)
+    s._arm_idle_backstop()
+    watcher = s._idle_task
+    await asyncio.sleep(0)
+    await s.stop()
+    assert watcher.done()

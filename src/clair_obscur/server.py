@@ -111,6 +111,7 @@ class ImageServer:
             self._release_hint_at = None
             return self._config.base_url
         self._reconcile_orphan()
+        self._reconcile_port_holder()
         logger.info("Launching %s backend", self._config.backend)
         await self._launch_process()
         logger.info("%s backend launched (pid=%s)", self._config.backend, self._pid)
@@ -188,16 +189,18 @@ class ImageServer:
     async def _stop_locked(self) -> None:
         task = self._idle_task
         self._idle_task = None
-        if task is not None and not task.done():
-            # Guard against awaiting ourselves: the watcher calls stop() and
-            # `return`s immediately after, so cancelling+awaiting the current
-            # task would deadlock. Skip the await in that case.
+        # Never cancel the CURRENT task: the idle watcher calls stop() and
+        # returns right after, so it needs no cancel — and cancelling it made
+        # the next await below (the off-thread kill) raise CancelledError,
+        # skipping the kill, lock release and nerd_herd notify while state
+        # already read "stopped" (live 2026-12-11: backend kept ~5GB VRAM).
+        if (task is not None and not task.done()
+                and task is not asyncio.current_task()):
             task.cancel()
-            if task is not asyncio.current_task():
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         pid = self._pid
         self._pid = None
         self._proc = None
@@ -381,6 +384,69 @@ class ImageServer:
         except Exception:
             pass
 
+    def _reconcile_port_holder(self) -> None:
+        """Port-reconcile, after the lock-based one. The health probe can't
+        tell who answers on the port: launching while something already holds
+        it gives a child that dies on bind, and a "healthy" answer from the
+        holder (live 2026-12-11: an untracked ComfyUI kept 8188 and ~6.8 GB
+        VRAM; each start() wrote its dead child's PID to the lock, so nothing
+        could ever reap the holder). The lock names only the PID we last
+        wrote, so it can't cover this.
+
+        Holder is our own install (_is_our_install) → kill it, the same as
+        a lock orphan. Anything else → refuse to launch. A foreign process
+        is never touched."""
+        pid = self._port_listener_pid()
+        if pid is None:
+            return
+        port = self._config.port
+        if not self._is_our_install(pid):
+            raise RuntimeError(
+                f"clair_obscur: port {port} is held by a foreign process "
+                f"(pid={pid}); refusing to launch {self._config.backend}"
+            )
+        logger.warning(
+            "Port-reconcile: killing untracked %s backend holding port %s "
+            "(pid=%s)", self._config.backend, port, pid,
+        )
+        self._kill_own_pid(pid)
+        if self._port_listener_pid() is not None:
+            raise RuntimeError(
+                f"clair_obscur: port {port} still held after killing "
+                f"untracked {self._config.backend} pid={pid}"
+            )
+
+    def _port_listener_pid(self) -> int | None:
+        """PID of the process LISTENing on our configured port; None when the
+        port is free or the socket table can't be read."""
+        try:
+            import psutil
+            for c in psutil.net_connections(kind="tcp"):
+                if (c.status == psutil.CONN_LISTEN and c.laddr
+                        and c.laddr.port == self._config.port and c.pid):
+                    return c.pid
+        except Exception as exc:
+            logger.warning("Port-reconcile: cannot read socket table: %s", exc)
+        return None
+
+    def _is_our_install(self, pid: int) -> bool:
+        """Stricter identity for a PID we never wrote to the lock: backend
+        cmdline AND, when CLAIR_OBSCUR_DIR is configured, cwd == that
+        checkout (our launch sets it). A bare "main.py" match alone could be
+        any app."""
+        if not self._is_own_backend_pid(pid):
+            return False
+        want = self._config.working_dir
+        if not want:
+            return True
+        try:
+            import psutil
+            cwd = psutil.Process(pid).cwd()
+        except Exception:
+            return False
+        norm = lambda p: os.path.normcase(os.path.normpath(p))
+        return norm(cwd) == norm(want)
+
     def _is_own_backend_pid(self, pid: int) -> bool:
         """True iff pid is alive AND cmdline matches our backend launcher."""
         if pid <= 0:
@@ -424,8 +490,12 @@ class ImageServer:
             logger.error("Failed to kill backend pid %s: %s", pid, exc)
 
     def _estimated_resident_vram_mb(self) -> int:
-        """SDXL-Turbo fp16 + activations @ 1024×1024 ≈ 4.5 GB."""
-        return 4500
+        """VRAM the backend holds while idle-resident between prompts — what
+        hoca's VRAM gate credits back on a warm pick. Measured for the
+        catalog's FLUX.3 image klein int8 (RTX 3070 Ti, 2026-12-15): ~3.9 GB
+        held idle; sampling peaks ~1.4 GB above that, which the gate's
+        free-VRAM check covers."""
+        return 3900
 
     def _notify_nerd_herd_resident(self, vram_mb: int) -> None:
         try:
